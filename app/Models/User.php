@@ -20,9 +20,14 @@ class User extends Authenticatable
      */
     protected $fillable = [
         'name',
+        'first_name',
+        'last_name',
         'email',
+        'phone',
         'password',
         'fcm_token',
+        'otp',
+        'otp_expires_at',
     ];
 
     /**

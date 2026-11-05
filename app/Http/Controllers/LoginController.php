@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Hash;
 use App\Models\User;
 use Illuminate\Support\Facades\Mail;
 use App\Mail\OtpMail;
+use App\Services\SmsService;
 
 class LoginController extends Controller
 {
@@ -59,25 +60,54 @@ class LoginController extends Controller
     public function send_otp(Request $request)
     {
         $request->validate([
-            'email' => 'required|email'
+            'phone' => 'nullable|string',
+            'email' => 'nullable|email',
         ]);
 
-        $user = User::where('email', $request->email)->first();
+        $phone = $request->phone ? substr(preg_replace('/[^0-9]/', '', (string)$request->phone), -10) : null;
+        $email = $request->email;
+
+        if (!$phone && !$email) {
+            return response()->json([
+                'message' => 'Mobile number is required'
+            ], 422);
+        }
+
+        if ($phone && strlen($phone) !== 10) {
+            return response()->json([
+                'message' => 'Please enter a valid 10-digit mobile number'
+            ], 422);
+        }
 
         $otp = rand(1000, 9999);
 
-        if (!$user) {
-            $user = new User();
-            $user->email = $request->email;
-            $user->role = 'customer';
+        if ($phone) {
+            $user = User::where('phone', $phone)->first();
+            if (!$user) {
+                $user = new User();
+                $user->phone = $phone;
+                $user->role = 'customer';
+            }
+            $user->otp = $otp;
+            $user->otp_expires_at = now()->addMinutes(10);
+            $user->save();
+
+            // Send OTP via BSNL SMS API
+            SmsService::sendOtp($phone, $otp);
+        } else {
+            // Fallback for email
+            $user = User::where('email', $email)->first();
+            if (!$user) {
+                $user = new User();
+                $user->email = $email;
+                $user->role = 'customer';
+            }
+            $user->otp = $otp;
+            $user->otp_expires_at = now()->addMinutes(10);
+            $user->save();
+
+            Mail::to($email)->send(new OtpMail($otp));
         }
-
-        $user->otp = $otp;
-        $user->otp_expires_at = now()->addMinutes(10);
-        $user->save();
-
-        // Send OTP via Email
-        Mail::to($request->email)->send(new OtpMail($otp));
 
         return response()->json([
             'message' => 'OTP sent successfully',
@@ -88,15 +118,27 @@ class LoginController extends Controller
     public function verify_otp(Request $request)
     {
         $request->validate([
-            'email' => 'required|email',
             'otp' => 'required|numeric|min:1000|max:9999',
+            'phone' => 'nullable|string',
+            'email' => 'nullable|email',
         ]);
 
-        $user = User::where('email', $request->email)->first();
+        $phone = $request->phone ? substr(preg_replace('/[^0-9]/', '', (string)$request->phone), -10) : null;
+        $email = $request->email;
+
+        if (!$phone && !$email) {
+            return response()->json([
+                'message' => 'Mobile number or email is required'
+            ], 422);
+        }
+
+        $user = $phone
+            ? User::where('phone', $phone)->first()
+            : User::where('email', $email)->first();
 
         if (!$user) {
             return response()->json([
-                'message' => 'Invalid email address'
+                'message' => $phone ? 'Invalid mobile number' : 'Invalid email address'
             ], 401);
         }
 
@@ -106,6 +148,16 @@ class LoginController extends Controller
             ], 401);
         }
 
+        if ($user->otp_expires_at && now()->isAfter($user->otp_expires_at)) {
+            return response()->json([
+                'message' => 'OTP has expired. Please request a new one.'
+            ], 401);
+        }
+
+        // Clear OTP once verified
+        $user->otp = null;
+        $user->otp_expires_at = null;
+        $user->save();
 
         if (empty($user->first_name)) {
             return response()->json([
@@ -124,14 +176,44 @@ class LoginController extends Controller
     public function sign_up(Request $request)
     {
         $request->validate([
-            'email' => 'required|email',
             'name' => 'required|string|regex:/^[a-zA-Z ]+$/',
-            'phone' => 'required|numeric|digits:10',
+            'phone' => 'nullable|string',
+            'email' => 'nullable|email',
         ]);
 
-        $user = User::where('email', $request->email)->firstOrFail();
+        $phone = $request->phone ? substr(preg_replace('/[^0-9]/', '', (string)$request->phone), -10) : null;
+        $email = $request->email;
+
+        if (!$phone && !$email) {
+            return response()->json([
+                'message' => 'Mobile number or email is required'
+            ], 422);
+        }
+
+        $user = $phone
+            ? User::where('phone', $phone)->first()
+            : User::where('email', $email)->first();
+
+        if (!$user) {
+            return response()->json([
+                'message' => 'User not found'
+            ], 404);
+        }
+
+        if ($email) {
+            $existing = User::where('email', $email)->where('id', '!=', $user->id)->first();
+            if ($existing) {
+                return response()->json([
+                    'message' => 'This email address is already in use by another account'
+                ], 422);
+            }
+            $user->email = $email;
+        }
+
         $user->first_name = $request->name;
-        $user->phone = $request->phone;
+        if ($phone) {
+            $user->phone = $phone;
+        }
         $user->save();
 
         $token = $user->createToken('user_token')->plainTextToken;
