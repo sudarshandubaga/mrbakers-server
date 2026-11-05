@@ -47,6 +47,13 @@ class SmsService
 
         try {
             $response = Http::withoutVerifying()
+                ->withOptions([
+                    'connect_timeout' => 8,
+                    'timeout' => 15,
+                    'curl' => [
+                        CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
+                    ],
+                ])
                 ->withHeaders([
                     'Content-Type' => 'application/json',
                     'Authorization' => "Bearer {$apiKey}",

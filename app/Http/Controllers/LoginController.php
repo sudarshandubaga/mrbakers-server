@@ -93,7 +93,8 @@ class LoginController extends Controller
             $user->save();
 
             // Send OTP via BSNL SMS API
-            SmsService::sendOtp($phone, $otp);
+            $smsResult = SmsService::sendOtp($phone, $otp);
+            $smsSent = !empty($smsResult['success']);
         } else {
             // Fallback for email
             $user = User::where('email', $email)->first();
@@ -107,11 +108,13 @@ class LoginController extends Controller
             $user->save();
 
             Mail::to($email)->send(new OtpMail($otp));
+            $smsSent = true;
         }
 
         return response()->json([
             'message' => 'OTP sent successfully',
-            'otp' => $otp
+            'otp' => $otp,
+            'sms_sent' => $smsSent,
         ], 200);
     }
 
